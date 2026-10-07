@@ -111,6 +111,43 @@ the current worktree.  The default is a QCOW2 image named `root.qcow2`:
   run
 ```
 
+## Emulated Nitrokey 3 (USB/IP)
+
+`bin/qemu-nk3-usbip.sh` runs a software Nitrokey 3, the USB/IP runner of the
+[Nitrokey 3 firmware](https://github.com/Nitrokey/nitrokey-3-firmware/blob/main/docs/usbip.md),
+and attaches it to the host, where QEMU takes it over like a real token.
+Unlike canokey it is the same firmware as the real device, and the host QEMU
+does not need canokey support.
+
+The runner is built with its CCID interface, which Heads uses for both the
+OpenPGP card (gpg) and HOTP (hotp-verification), and with a fixed
+`usbip-device`: the upstream one can answer with more data than the host asked
+for, which crashes the host kernel with `kernel BUG at mm/usercopy.c`
+([nitrokey-3-firmware#261](https://github.com/Nitrokey/nitrokey-3-firmware/issues/261)),
+and can shift control replies by one.  The build uses the `bd-stor` branch of
+[daringer/usbip-device](https://github.com/daringer/usbip-device) plus
+`patches/usbip-device-<rev>.patch`.
+
+Run it on the host, not in the container.  It needs `git`, `cargo`, `clang`,
+`usbip` (Fedora: `usbip`, Debian: `usbip`/`linux-tools`) and `sudo` for
+`modprobe vhci-hcd` and `usbip attach`:
+
+    bin/qemu-nk3-usbip.sh build
+    bin/qemu-nk3-usbip.sh start qemu-coreboot-fbwhiptail-tpm2
+    ./docker_repro.sh make BOARD=qemu-coreboot-fbwhiptail-tpm2 USB_TOKEN=Nitrokey3NFC run
+    bin/qemu-nk3-usbip.sh stop qemu-coreboot-fbwhiptail-tpm2
+
+* Start the token before the container: Docker only passes the USB devices
+  present when the container starts.
+* `start` stops pcscd, which would otherwise claim the token.  Restart it with
+  `sudo systemctl start pcscd.socket` when done.
+* The token's storage (`ifs.bin`, `efs.bin`) and serial number persist in
+  `build/x86/<board>/nk3-usbip/`, like canokey's `.canokey-file`.  Delete
+  them for a factory-new token.
+* User presence (touch) checks are always accepted.
+* `USB_TOKEN=Nitrokey3NFC` matches by VID:PID, so unplug a real Nitrokey 3
+  first.
+
 ## Saving Disk Images from Build-Dir Wipes
 
 **The current worktree is bind-mounted at the same path inside the container**

@@ -71,6 +71,7 @@ endif
 # - NitrokeyPro - forwards a Nitrokey Pro by VID:PID
 # - NitrokeyStorage - forwards a Nitrokey Storage by VID:PID
 # - Nitrokey3NFC - forwards a Nitrokey 3 by VID:PID
+#   (also the emulated one from bin/qemu-nk3-usbip.sh, see doc/qemu.md)
 # - LibremKey - forwards a Librem Key by VID:PID
 # - <other> - Provide the QEMU usb-host parameters, such as
 #   'hostbus=<#>,hostport=<#>' or 'vendorid=<#>,productid=<#>'
