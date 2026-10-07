@@ -18,5 +18,6 @@ fbwhiptail_target := \
 	$(CROSS_TOOLS) \
 	fbwhiptail
 
+# /bin/whiptail is provided by initrd/bin/whiptail, which calls fbwhiptail --notags
 fbwhiptail_output := \
-	fbwhiptail whiptail
+	fbwhiptail

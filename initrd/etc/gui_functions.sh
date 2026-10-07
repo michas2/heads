@@ -85,26 +85,20 @@ _whiptail_preprocess_args() {
 whiptail_warning() {
 	TRACE_FUNC
 	_whiptail_preprocess_args "$@"
-	if [ -x /bin/fbwhiptail ]; then
-		DEBUG "whiptail_warning: whiptail $BG_COLOR_WARNING $*"
-		whiptail $BG_COLOR_WARNING "${_WHIPTAIL_ARGS[@]}"
-	else
-		DEBUG "whiptail_warning: NEWT_COLORS=root=,$TEXT_BG_COLOR_WARNING whiptail $*"
-		env NEWT_COLORS="root=,$TEXT_BG_COLOR_WARNING" whiptail "${_WHIPTAIL_ARGS[@]}"
-	fi
+	# Give colors for both backends; /bin/whiptail picks the one for this terminal
+	DEBUG "whiptail_warning: HEADS_FBWHIPTAIL_ARGS=$BG_COLOR_WARNING NEWT_COLORS=root=,$TEXT_BG_COLOR_WARNING whiptail $*"
+	env HEADS_FBWHIPTAIL_ARGS="$BG_COLOR_WARNING" NEWT_COLORS="root=,$TEXT_BG_COLOR_WARNING" \
+		whiptail "${_WHIPTAIL_ARGS[@]}"
 }
 
 # Produce a whiptail prompt with 'error' background, works for fbwhiptail and newt
 whiptail_error() {
 	TRACE_FUNC
 	_whiptail_preprocess_args "$@"
-	if [ -x /bin/fbwhiptail ]; then
-		DEBUG "whiptail_error: whiptail $BG_COLOR_ERROR $*"
-		whiptail $BG_COLOR_ERROR "${_WHIPTAIL_ARGS[@]}"
-	else
-		DEBUG "whiptail_error: NEWT_COLORS=root=,$TEXT_BG_COLOR_ERROR whiptail $*"
-		env NEWT_COLORS="root=,$TEXT_BG_COLOR_ERROR" whiptail "${_WHIPTAIL_ARGS[@]}"
-	fi
+	# Give colors for both backends; /bin/whiptail picks the one for this terminal
+	DEBUG "whiptail_error: HEADS_FBWHIPTAIL_ARGS=$BG_COLOR_ERROR NEWT_COLORS=root=,$TEXT_BG_COLOR_ERROR whiptail $*"
+	env HEADS_FBWHIPTAIL_ARGS="$BG_COLOR_ERROR" NEWT_COLORS="root=,$TEXT_BG_COLOR_ERROR" \
+		whiptail "${_WHIPTAIL_ARGS[@]}"
 }
 
 # Produce a whiptail prompt of the given type - 'error', 'warning', or 'normal'

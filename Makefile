@@ -750,11 +750,12 @@ endef
 # Files that should be copied into the initrd
 # This should probably be done in a more scalable manner
 #
+# $1: binary to install, $2: optional name in /bin (defaults to the basename of $1)
 define initrd_bin_add =
-$(initrd_bin_dir)/$(notdir $1): $1
+$(initrd_bin_dir)/$(or $2,$(notdir $1)): $1
 	$(call do,INSTALL-BIN,$$(<:$(pwd)/%=%),cp -a --remove-destination "$$<" "$$@")
 	@$(CROSS)strip --preserve-dates "$$@" 2>&-; true
-initrd_bins += $(initrd_bin_dir)/$(notdir $1)
+initrd_bins += $(initrd_bin_dir)/$(or $2,$(notdir $1))
 endef
 
 define initrd_lib_add =
@@ -780,7 +781,6 @@ bin_modules-$(CONFIG_PINENTRY) += pinentry
 bin_modules-$(CONFIG_LVM2) += lvm2
 bin_modules-$(CONFIG_DROPBEAR) += dropbear
 bin_modules-$(CONFIG_FLASHTOOLS) += flashtools
-bin_modules-$(CONFIG_NEWT) += newt
 bin_modules-$(CONFIG_CAIRO) += cairo
 bin_modules-$(CONFIG_FBWHIPTAIL) += fbwhiptail
 bin_modules-$(CONFIG_HOTPKEY) += hotp-verification
@@ -803,6 +803,12 @@ bin_modules-$(CONFIG_NVMUTIL) += nvmutil
 $(foreach m, $(bin_modules-y), \
 	$(call map,initrd_bin_add,$(call bins,$m)) \
 )
+
+# newt and fbwhiptail both provide a whiptail. Install newt's as newt-whiptail;
+# initrd/bin/whiptail picks fbwhiptail or newt-whiptail for the current terminal.
+ifeq ($(CONFIG_NEWT),y)
+$(eval $(call initrd_bin_add,$(build)/$(newt_dir)/whiptail,newt-whiptail))
+endif
 
 # Install the data for every module that we have built
 $(foreach m, $(modules-y), \

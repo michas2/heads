@@ -151,16 +151,13 @@ if [ ! -e /dev/tpm0 ]; then
 	CONFIG_TPM2_TOOLS='n'
 fi
 
-#Specify whiptail background colors cues under FBWhiptail only
-if [ -x /bin/fbwhiptail ]; then
-	export BG_COLOR_WARNING="${CONFIG_WARNING_BG_COLOR:-"--background-gradient 0 0 0 150 125 0"}"
-	export BG_COLOR_ERROR="${CONFIG_ERROR_BG_COLOR:-"--background-gradient 0 0 0 150 0 0"}"
-	export BG_COLOR_MAIN_MENU="normal"
-else
-	export TEXT_BG_COLOR_WARNING="${CONFIG_WARNING_TEXT_BG_COLOR:-"yellow"}"
-	export TEXT_BG_COLOR_ERROR="${CONFIG_ERROR_TEXT_BG_COLOR:-"red"}"
-	export BG_COLOR_MAIN_MENU="normal"
-fi
+#Specify whiptail background color cues for both FBWhiptail and newt: boards
+#shipping both use each one on a different console (see /bin/whiptail)
+export BG_COLOR_WARNING="${CONFIG_WARNING_BG_COLOR:-"--background-gradient 0 0 0 150 125 0"}"
+export BG_COLOR_ERROR="${CONFIG_ERROR_BG_COLOR:-"--background-gradient 0 0 0 150 0 0"}"
+export TEXT_BG_COLOR_WARNING="${CONFIG_WARNING_TEXT_BG_COLOR:-"yellow"}"
+export TEXT_BG_COLOR_ERROR="${CONFIG_ERROR_TEXT_BG_COLOR:-"red"}"
+export BG_COLOR_MAIN_MENU="normal"
 
 if [ "$CONFIG_TPM" = "y" ]; then
 	DEBUG "TPM enabled: initializing TPM2 encrypted sessions"

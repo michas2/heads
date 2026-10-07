@@ -1,0 +1,32 @@
+#!/bin/bash
+# Run the whiptail implementation that fits the terminal on stdin.
+#
+# Boards may ship fbwhiptail (graphical, draws on the framebuffer), newt's
+# text-mode whiptail (installed as newt-whiptail), or both.  With both, a
+# session on a virtual terminal gets fbwhiptail and any other terminal (e.g.
+# a serial console) gets newt-whiptail.
+#
+# Color options for fbwhiptail are passed in HEADS_FBWHIPTAIL_ARGS (split on
+# whitespace); newt-whiptail reads NEWT_COLORS from the environment.
+
+# tty prints "not a tty" when stdin is not a terminal
+stdin_tty=$(tty 2>/dev/null) || stdin_tty=""
+
+use_fb=n
+if [ -x /bin/fbwhiptail ]; then
+	if [ ! -x /bin/newt-whiptail ]; then
+		use_fb=y
+	else
+		# keep the graphical default when stdin is not a terminal, as on
+		# boards with fbwhiptail only
+		case "$stdin_tty" in
+		/dev/tty[0-9]* | /dev/console | "") use_fb=y ;;
+		esac
+	fi
+fi
+
+if [ "$use_fb" = y ]; then
+	# shellcheck disable=SC2086 # HEADS_FBWHIPTAIL_ARGS holds several options
+	exec /bin/fbwhiptail --notags $HEADS_FBWHIPTAIL_ARGS "$@"
+fi
+exec /bin/newt-whiptail "$@"
