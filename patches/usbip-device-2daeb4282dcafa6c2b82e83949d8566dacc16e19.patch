@@ -1,0 +1,116 @@
+usbip-device: let a new SETUP abort the previous control transfer
+
+Applies on daringer/usbip-device 2daeb428 (bd-stor), used by
+bin/qemu-nk3-usbip.sh for the Nitrokey 3 USB/IP runner.
+
+usb-device sends a ZLP after a full-size last control IN packet even when
+the transfer already reached wLength (e.g. GET_DESCRIPTOR device with
+wLength 8 on an 8-byte EP0).  On hardware the next SETUP flushes it; here it
+was queued and answered the next control URB with 0 bytes, shifting every
+later control reply by one.  The status-stage ZLP of a control OUT transfer,
+already acknowledged by ack_cmd_out, had the same effect when the next URB
+was queued before the device wrote it.
+
+Track which EP0 OUT queue entries are SETUP packets.  While a SETUP is
+queued, drop EP0 IN writes (they belong to the aborted transfer) and clear
+stale EP0 IN data when it arrives.  Always drop the status ZLP of control
+OUT transfers.
+
+diff --git a/src/handler.rs b/src/handler.rs
+index 7ea40b0..3ebb2ac 100644
+--- a/src/handler.rs
++++ b/src/handler.rs
+@@ -294,7 +294,12 @@ impl UsbIpBusInner {
+         // Seems to also fix CCID comms
+         if header.ep == 0 && cmd.setup != [0, 0, 0, 0, 0, 0, 0, 0] {
+             ep.get_out().unwrap().data.push_back(cmd.setup.to_vec());
++            ep.out_is_setup.push_back(true);
+             ep.setup_flag = true;
++            // Data still queued for the previous control transfer is stale
++            if let Ok(ep_in) = ep.get_in() {
++                ep_in.data.clear();
++            }
+         }
+ 
+         match header.direction {
+@@ -302,8 +307,10 @@ impl UsbIpBusInner {
+                 let ep_out = ep.get_out().unwrap();
+ 
+                 // pass the data into the correct buffers
++                let mut chunks = 0;
+                 for chunk in data.chunks(ep_out.max_packet_size as usize) {
+                     ep_out.data.push_back(chunk.to_vec());
++                    chunks += 1;
+                 }
+ 
+                 if cmd.transfer_flags.contains(TransferFlags::ZERO_PACKET)
+@@ -312,6 +319,10 @@ impl UsbIpBusInner {
+                     ep_out.data.push_back(vec![]);
+                 }
+ 
++                if header.ep == 0 {
++                    ep.out_is_setup.extend(std::iter::repeat(false).take(chunks));
++                }
++
+                 self.ack_cmd_out(header.ep, header.seqnum, data.len());
+             }
+             Direction::IN => {
+diff --git a/src/lib.rs b/src/lib.rs
+index 5545492..7cf4ecc 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -86,6 +86,11 @@ struct Endpoint {
+     pub(crate) stalled: bool,
+     pub(crate) setup_flag: bool,
+     pub(crate) in_complete_flag: bool,
++    /// Control endpoint only: for each entry of the OUT queue, whether it is
++    /// a SETUP packet (`true`) or data stage bytes (`false`).
++    pub(crate) out_is_setup: VecDeque<bool>,
++    /// Control endpoint only: direction of the SETUP last read by the device.
++    pub(crate) control_in: bool,
+ }
+ 
+ impl Default for Endpoint {
+@@ -97,6 +102,8 @@ impl Default for Endpoint {
+             stalled: true,
+             setup_flag: false,
+             in_complete_flag: false,
++            out_is_setup: VecDeque::new(),
++            control_in: false,
+         }
+     }
+ }
+@@ -354,10 +361,20 @@ impl UsbBus for UsbIpBus {
+             ep.in_complete_flag = true;
+         }
+ 
++        // A SETUP aborts the previous control transfer, as on hardware.  Until
++        // the device has read the queued SETUP, its writes still belong to the
++        // previous transfer (e.g. the ZLP usb-device sends after a full last
++        // packet even when wLength is reached) and must not answer the URB
++        // of the new one.
++        if is_control && ep.out_is_setup.contains(&true) {
++            log::trace!("dropping control write of an aborted transfer");
++            return Ok(buf.len());
++        }
++
+         // The status stage of a control OUT is a ZLP, but usbip already answered
+         // that URB in `ack_cmd_out`. Queuing it would complete the next IN URB
+         // with zero bytes and shift every later control response by one.
+-        if is_control && buf.is_empty() && ep.pending_ins.is_empty() {
++        if is_control && buf.is_empty() && (!ep.control_in || ep.pending_ins.is_empty()) {
+             log::trace!("dropping control status zlp");
+             return Ok(0);
+         }
+@@ -405,6 +422,11 @@ impl UsbBus for UsbIpBus {
+             Some(data) => data,
+         };
+ 
++        if ep_addr.index() == 0 && ep.out_is_setup.pop_front() == Some(true) {
++            // bmRequestType bit 7: device-to-host
++            ep.control_in = data.first().is_some_and(|t| t & 0x80 != 0);
++        }
++
+         if buf.len() < data.len() {
+             buf.copy_from_slice(&data[..buf.len()]);
+         } else {
