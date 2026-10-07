@@ -1043,7 +1043,9 @@ build_docker_opts() {
 
 	# X11 forwarding: mount socket and try programmatic Xauthority when possible
 	if [ -d "/tmp/.X11-unix" ]; then
-		opts+=(-v /tmp/.X11-unix:/tmp/.X11-unix)
+		# Share the host IPC namespace: GTK (QEMU's window) uses MIT-SHM, which
+		# the X server rejects with BadAccess from a private IPC namespace.
+		opts+=(-v /tmp/.X11-unix:/tmp/.X11-unix --ipc=host)
 
 		# If the user explicitly requests to use their $HOME/.Xauthority, honor that and bypass programmatic cookie logic.
 		if [ "${HEADS_X11_XAUTH:-0}" != "0" ]; then
