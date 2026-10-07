@@ -6,8 +6,17 @@
 # continue with automatic boot, nonzero if user interrupted.
 pause_automatic_boot() {
 	TRACE_FUNC
-	if IFS= read -t "$CONFIG_AUTO_BOOT_TIMEOUT" -s -n 1 -r -p \
-		$'Automatic boot in '"$CONFIG_AUTO_BOOT_TIMEOUT"$' seconds unless interrupted by keypress...\n'; then
+	local prompt=$'Automatic boot in '"$CONFIG_AUTO_BOOT_TIMEOUT"$' seconds unless interrupted by keypress...\n'
+	if heads_mirror_active; then
+		# Mirrored session: a keypress on either terminal interrupts.
+		printf '%s' "$prompt" | tee -a "$HEADS_MIRROR_TTY" >"$HEADS_TTY" 2>/dev/null
+		if IFS= read_first_tty "$HEADS_TTY" "$HEADS_MIRROR_TTY" \
+			-t "$CONFIG_AUTO_BOOT_TIMEOUT" -s -n 1 -r; then
+			return 1 # Interrupt automatic boot
+		fi
+		return 0 # Continue with automatic boot
+	fi
+	if IFS= read -t "$CONFIG_AUTO_BOOT_TIMEOUT" -s -n 1 -r -p "$prompt"; then
 		return 1 # Interrupt automatic boot
 	fi
 	return 0 # Continue with automatic boot

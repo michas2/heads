@@ -93,6 +93,19 @@ combine_configs
 # Load the user configuration parameters from combined config
 . /tmp/config
 
+# Mirror the interactive session to a second terminal (e.g. serial next to the
+# display): dialogs, prompts and console messages are shown on both and the
+# first terminal to answer wins (see /bin/whiptail and read_first_tty).
+# Skipped when that terminal already is /dev/console (last console= entry).
+if [ -n "$CONFIG_BOOT_MIRROR_TTY" ] && [ -c "$CONFIG_BOOT_MIRROR_TTY" ]; then
+	_console_active=$(cat /sys/class/tty/console/active 2>/dev/null)
+	if [ "/dev/${_console_active##* }" != "$CONFIG_BOOT_MIRROR_TTY" ]; then
+		export HEADS_MIRROR_TTY="$CONFIG_BOOT_MIRROR_TTY"
+		# A serial line has no size; give newt a usual one
+		stty -F "$HEADS_MIRROR_TTY" rows 24 cols 80 2>/dev/null
+	fi
+fi
+
 # Enable maximum debug info from here if config.user extracted and combined from CBFS had CONFIG_DEBUG_OUTPUT=y
 if [ "$CONFIG_DEBUG_OUTPUT" = "y" ]; then
 	#Output all kernel messages to console (8=debug)

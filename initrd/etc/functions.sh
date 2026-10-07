@@ -17,6 +17,17 @@ esac
 
 # ------- Start of functions coming from /etc/ash_functions
 
+# _to_console - write stdin to /dev/console and, when the session is mirrored
+# (HEADS_MIRROR_TTY, from CONFIG_BOOT_MIRROR_TTY), to the mirror terminal too.
+# /dev/console only reaches the last console= of the kernel command line.
+_to_console() {
+	if [ -n "$HEADS_MIRROR_TTY" ]; then
+		tee -a "$HEADS_MIRROR_TTY" >/dev/console
+	else
+		cat >/dev/console
+	fi 2>/dev/null
+}
+
 # DIE - fatal error: print bold red message, wait for Enter, then exit 1.
 #
 # Console color: bold red (\033[1;31m).
@@ -38,7 +49,7 @@ DIE() {
 	# so it reaches whatever output the kernel was configured for  --  serial,
 	# framebuffer, BMC  --  without requiring any process setup and without
 	# polluting stdout or stderr so callers never need to care about redirections.
-	echo -e "\033[1;31m!!! ERROR: $* !!!\033[0m" >/dev/console 2>/dev/null
+	echo -e "\033[1;31m!!! ERROR: $* !!!\033[0m" | _to_console
 
 	# ask user to press Enter prior to exit
 	INPUT "Press Enter to continue..."
@@ -82,9 +93,7 @@ WARN() {
 	# /dev/console = kernel console (follows console= kernel parameter): reaches
 	# serial, framebuffer, BMC  --  no process setup needed, callers never need to
 	# care about redirections (e.g. 2>/tmp/whiptail).
-	echo >/dev/console 2>/dev/null
-	echo -e "\033[1;33m *** WARNING: $* ***\033[0m" >/dev/console 2>/dev/null
-	echo >/dev/console 2>/dev/null
+	echo -e "\n\033[1;33m *** WARNING: $* ***\033[0m\n" | _to_console
 	if [ "$CONFIG_DEBUG_OUTPUT" = "y" ]; then
 		# debug mode: also route to kmsg for ordering with other debug output (no ANSI - kmsg strips it)
 		echo " *** WARNING: $* ***" | tee -a /dev/kmsg >/dev/null
@@ -197,9 +206,7 @@ NOTE() {
 	# /dev/console = kernel console (follows console= kernel parameter): reaches
 	# serial, framebuffer, BMC  --  no process setup needed, callers never need to
 	# care about redirections.
-	echo >/dev/console 2>/dev/null
-	echo -e "\033[3;37mNOTE:\033[0m $*" >/dev/console 2>/dev/null
-	echo >/dev/console 2>/dev/null
+	echo -e "\n\033[3;37mNOTE:\033[0m $*\n" | _to_console
 	# Log file: echo -e so \n in the message produces real newlines
 	echo -e "NOTE: $*" >>/tmp/debug.log
 
@@ -246,7 +253,7 @@ NOTE() {
 # See doc/logging.md.
 STATUS() {
 	# Console: bold >> prefix to /dev/console - announces an action in progress.
-	echo -e "\033[1m >>\033[0m $*" >/dev/console 2>/dev/null
+	echo -e "\033[1m >>\033[0m $*" | _to_console
 	echo " >> $*" >>/tmp/debug.log
 }
 
@@ -259,7 +266,7 @@ STATUS_OK() {
 	#                         and by users with color vision deficiency
 	#   2. Bold green color - instant visual scan for sighted users
 	# (Same convention as Linux/systemd "[  OK  ]" boot messages.)
-	echo -e "\033[1;32m OK\033[0m $*" >/dev/console 2>/dev/null
+	echo -e "\033[1;32m OK\033[0m $*" | _to_console
 	echo " OK $*" >>/tmp/debug.log
 }
 
@@ -304,7 +311,7 @@ INFO() {
 		echo "INFO: $*" | tee -a /tmp/debug.log /tmp/measuring_trace.log >/dev/null
 	else
 		# info mode: green text to /dev/console AND both log files.
-		echo -e "\033[0;32m$*\033[0m" >/dev/console 2>/dev/null
+		echo -e "\033[0;32m$*\033[0m" | _to_console
 		echo "INFO: $*" | tee -a /tmp/debug.log /tmp/measuring_trace.log >/dev/null
 	fi
 }
@@ -400,6 +407,79 @@ detect_heads_tty() {
 	export GPG_TTY="$HEADS_TTY"
 }
 
+# heads_mirror_active - true when this interactive session is mirrored to
+# HEADS_MIRROR_TTY (CONFIG_BOOT_MIRROR_TTY, set up by /init), i.e. dialogs,
+# prompts and console messages are shown on both HEADS_TTY and the mirror and
+# the first terminal to answer wins.  Not when HEADS_TTY is the mirror itself
+# (e.g. a recovery shell opened on it).
+heads_mirror_active() {
+	[ -n "$HEADS_MIRROR_TTY" ] && [ -c "$HEADS_MIRROR_TTY" ] &&
+		[ -n "$HEADS_TTY" ] && [ "$HEADS_TTY" != "$HEADS_MIRROR_TTY" ]
+}
+
+# read_first_tty TTY_A TTY_B [read args...] - like 'read args... <TTY', but
+# reads from both terminals at once and keeps whichever answers first.  The
+# other read is cancelled and its terminal settings restored (read -s turns
+# echo off).  Returns the status of the read that finished first, e.g. >128
+# on -t timeout.  Supports scalar variable names only (no -a).  The terminal
+# that answered is recorded in /tmp/heads_last_input_tty.
+read_first_tty() {
+	local _rf_tty_a="$1" _rf_tty_b="$2"
+	shift 2
+	local _rf_args=("$@") _rf_names=() _rf_i _rf_out_a _rf_out_b _rf_stty_a _rf_stty_b
+	local _rf_pid_a _rf_pid_b _rf_done _rf_rc _rf_out _rf_tty _rf_loser _rf_loser_tty _rf_loser_stty _rf_val
+
+	# Variable names are the words that are neither options nor option values.
+	for ((_rf_i = 0; _rf_i < ${#_rf_args[@]}; _rf_i++)); do
+		case "${_rf_args[_rf_i]}" in
+		-d | -i | -n | -N | -p | -t | -u) _rf_i=$((_rf_i + 1)) ;;
+		-*) ;;
+		*) _rf_names+=("${_rf_args[_rf_i]}") ;;
+		esac
+	done
+	[ ${#_rf_names[@]} -gt 0 ] || _rf_names=(REPLY)
+
+	_rf_out_a=$(mktemp)
+	_rf_out_b=$(mktemp)
+	_rf_stty_a=$(stty -g <"$_rf_tty_a" 2>/dev/null)
+	_rf_stty_b=$(stty -g <"$_rf_tty_b" 2>/dev/null)
+
+	# Each reader prints the values NUL-separated for the parent to assign.
+	(
+		read "$@" <"$_rf_tty_a" || exit
+		for _rf_i in "${_rf_names[@]}"; do printf '%s\0' "${!_rf_i}"; done >"$_rf_out_a"
+	) &
+	_rf_pid_a=$!
+	(
+		read "$@" <"$_rf_tty_b" || exit
+		for _rf_i in "${_rf_names[@]}"; do printf '%s\0' "${!_rf_i}"; done >"$_rf_out_b"
+	) &
+	_rf_pid_b=$!
+
+	wait -n -p _rf_done "$_rf_pid_a" "$_rf_pid_b"
+	_rf_rc=$?
+	if [ "$_rf_done" = "$_rf_pid_a" ]; then
+		_rf_out=$_rf_out_a _rf_tty=$_rf_tty_a
+		_rf_loser=$_rf_pid_b _rf_loser_tty=$_rf_tty_b _rf_loser_stty=$_rf_stty_b
+	else
+		_rf_out=$_rf_out_b _rf_tty=$_rf_tty_b
+		_rf_loser=$_rf_pid_a _rf_loser_tty=$_rf_tty_a _rf_loser_stty=$_rf_stty_a
+	fi
+	kill "$_rf_loser" 2>/dev/null
+	wait "$_rf_loser" 2>/dev/null
+	[ -n "$_rf_loser_stty" ] && stty "$_rf_loser_stty" <"$_rf_loser_tty" 2>/dev/null
+	DEBUG "read_first_tty: answer from $_rf_tty (status $_rf_rc)"
+	echo "$_rf_tty" >/tmp/heads_last_input_tty
+
+	_rf_i=0
+	while IFS= read -r -d '' _rf_val; do
+		printf -v "${_rf_names[_rf_i]}" '%s' "$_rf_val"
+		_rf_i=$((_rf_i + 1))
+	done <"$_rf_out"
+	rm -f "$_rf_out_a" "$_rf_out_b"
+	return "$_rf_rc"
+}
+
 INPUT() {
 	TRACE_FUNC
 	local prompt="$1"
@@ -419,7 +499,14 @@ INPUT() {
 		# Note: static analyzers may report the caller's variable as "unassigned"
 		# because assignment through read "$@" indirection is not visible to them.
 		# This is a false positive - the variable is assigned correctly at runtime.
-		read "$@" <"$HEADS_TTY"
+		if heads_mirror_active; then
+			# Mirrored session: prompt on both terminals, first answer wins.
+			printf '\033[1;37m%s\033[0m ' "$prompt" >"$HEADS_MIRROR_TTY" 2>/dev/null
+			read_first_tty "$HEADS_TTY" "$HEADS_MIRROR_TTY" "$@"
+			echo >"$HEADS_MIRROR_TTY" 2>/dev/null
+		else
+			read "$@" <"$HEADS_TTY"
+		fi
 		echo >"$HEADS_TTY" 2>/dev/null
 	else
 		# Pre-gui-init context (e.g. init's serial recovery shell launched with
@@ -968,7 +1055,7 @@ cache_gpg_signing_pin() {
 	# Re-detect dongle branding after card is detected (may have been too early in gui-init.sh)
 	detect_usb_security_dongle_branding
 
-	echo >/dev/console 2>/dev/null
+	echo | _to_console
 	STATUS "GPG User PIN retries remaining: $(pin_color "$user_pin_retries")${user_pin_retries}\033[0m"
 	STATUS "GPG Admin PIN retries remaining: $(pin_color "$admin_pin_retries")${admin_pin_retries}\033[0m"
 
@@ -1151,6 +1238,16 @@ recovery() {
 			# fd fails to respawn correctly after the first bash exits.
 			setsid /bin/bash <>"$RECOVERY_TTY" >&0 2>&0
 		elif [ -n "$HEADS_TTY" ]; then
+			# Mirrored session: open the shell on the terminal that answered
+			# last, i.e. where the user chose to get here.
+			local shell_tty="$HEADS_TTY"
+			if heads_mirror_active &&
+				[ "$(cat /tmp/heads_last_input_tty 2>/dev/null)" = "$HEADS_MIRROR_TTY" ]; then
+				shell_tty="$HEADS_MIRROR_TTY"
+			fi
+			if heads_mirror_active; then
+				echo "Recovery shell is on $shell_tty" | _to_console
+			fi
 			# Redirect bash I/O directly to the detected TTY before
 			# setsid -c steals the controlling terminal.  The
 			# redirections close the inherited pipe fds from
@@ -1158,7 +1255,8 @@ recovery() {
 			# on waitpid during the CTTY acquisition — the pipeline
 			# tee processes are idle and never collide with the
 			# changed foreground process group.
-			setsid -c /bin/bash <>"$HEADS_TTY" >&0 2>&0
+			HEADS_TTY="$shell_tty" GPG_TTY="$shell_tty" \
+				setsid -c /bin/bash <>"$shell_tty" >&0 2>&0
 		elif [ -x /bin/setsid ]; then
 			/bin/setsid -c /bin/bash
 		else

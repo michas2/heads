@@ -6,6 +6,12 @@
 # session on a virtual terminal gets fbwhiptail and any other terminal (e.g.
 # a serial console) gets newt-whiptail.
 #
+# When HEADS_MIRROR_TTY is set (CONFIG_BOOT_MIRROR_TTY, see /init), dialogs
+# are also shown with newt-whiptail on that terminal.  Whichever terminal
+# answers first wins: the other dialog is closed and the answer and exit
+# status of the first one are returned.  The terminal that answered is
+# recorded in /tmp/heads_last_input_tty.
+#
 # Color options for fbwhiptail are passed in HEADS_FBWHIPTAIL_ARGS (split on
 # whitespace); newt-whiptail reads NEWT_COLORS from the environment.
 
@@ -26,7 +32,68 @@ if [ -x /bin/fbwhiptail ]; then
 fi
 
 if [ "$use_fb" = y ]; then
-	# shellcheck disable=SC2086 # HEADS_FBWHIPTAIL_ARGS holds several options
-	exec /bin/fbwhiptail --notags $HEADS_FBWHIPTAIL_ARGS "$@"
+	# shellcheck disable=SC2206 # HEADS_FBWHIPTAIL_ARGS holds several options
+	main_cmd=(/bin/fbwhiptail --notags $HEADS_FBWHIPTAIL_ARGS)
+else
+	main_cmd=(/bin/newt-whiptail)
 fi
-exec /bin/newt-whiptail "$@"
+
+# Mirror only dialogs waiting for an answer (not e.g. --version), and only from
+# an interactive terminal other than the mirror itself.
+mirror=""
+if [ -n "$HEADS_MIRROR_TTY" ] && [ -c "$HEADS_MIRROR_TTY" ] && [ -x /bin/newt-whiptail ] &&
+	[ -n "$stdin_tty" ] && [ "$stdin_tty" != "$HEADS_MIRROR_TTY" ]; then
+	for arg in "$@"; do
+		case "$arg" in
+		--msgbox | --yesno | --menu | --inputbox | --passwordbox | --checklist | --radiolist)
+			mirror="$HEADS_MIRROR_TTY"
+			break
+			;;
+		esac
+	done
+fi
+
+if [ -z "$mirror" ]; then
+	exec "${main_cmd[@]}" "$@"
+fi
+
+answer_main=$(mktemp)
+answer_mirror=$(mktemp)
+trap 'rm -f "$answer_main" "$answer_mirror"' EXIT
+main_stty=$(stty -g 2>/dev/null)
+mirror_stty=$(stty -g <"$mirror" 2>/dev/null)
+
+# Without job control, background commands get /dev/null as stdin unless it is
+# redirected explicitly, so pass the terminal through fd 3.
+exec 3<&0
+"${main_cmd[@]}" "$@" <&3 2>"$answer_main" &
+main_pid=$!
+# newt (slang) reads keys from /dev/tty, so run it in its own session with the
+# mirror as controlling terminal.
+setsid -c /bin/newt-whiptail "$@" <"$mirror" >"$mirror" 2>"$answer_mirror" &
+mirror_pid=$!
+exec 3<&-
+
+wait -n -p done_pid "$main_pid" "$mirror_pid"
+rc=$?
+if [ "$done_pid" = "$main_pid" ]; then
+	loser_pid=$mirror_pid answer=$answer_main winner_tty=$stdin_tty
+else
+	loser_pid=$main_pid answer=$answer_mirror winner_tty=$mirror
+fi
+kill "$loser_pid" 2>/dev/null
+wait "$loser_pid" 2>/dev/null
+
+# A killed newt-whiptail leaves its terminal in raw mode with the dialog drawn;
+# fbwhiptail restores its terminal itself on SIGTERM.
+if [ "$loser_pid" = "$mirror_pid" ]; then
+	[ -n "$mirror_stty" ] && stty "$mirror_stty" <"$mirror" 2>/dev/null
+	printf '\033[0m\033[H\033[2J' >"$mirror" 2>/dev/null
+elif [ "$use_fb" != y ]; then
+	[ -n "$main_stty" ] && stty "$main_stty" 2>/dev/null
+	printf '\033[0m\033[H\033[2J' >"$stdin_tty" 2>/dev/null
+fi
+
+echo "$winner_tty" >/tmp/heads_last_input_tty
+cat "$answer" >&2
+exit "$rc"
