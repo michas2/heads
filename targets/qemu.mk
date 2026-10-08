@@ -5,14 +5,22 @@
 # * configurable guest memory size
 # * forwarded USB security token
 
-# Use the GPG-injected ROM if a key was given, since we can't reflash a GPG
-# keyring in QEMU.  Otherwise use the plain ROM, some things can still be tested
-# that way without a GPG key.
+# Use the GPG-injected ROM if a key was given, so a key can be tested without
+# going through OEM reset first.  Otherwise use the plain ROM.
 ifneq "$(PUBKEY_ASC)" ""
 QEMU_BOOT_ROM := $(build)/$(BOARD)/$(CB_OUTPUT_FILE_GPG_INJ)
 else
 QEMU_BOOT_ROM := $(build)/$(BOARD)/$(CB_OUTPUT_FILE)
 endif
+
+# The guest boots from a writable flash chip (QEMU pflash, 16 MiB at the top of
+# the 4 GiB space) backed by this image, so what Heads flashes (settings, GPG
+# key, firmware updates) persists across runs.  It is a copy of the ROM, made
+# again when the ROM is newer, i.e. after a rebuild or inject_gpg, which drops
+# what was flashed in between.  Heads reaches the chip through the kernel's
+# physmap/CFI driver and flashprog's linux_mtd programmer.
+QEMU_FLASH_IMG := $(build)/$(BOARD)/qemu-flash.rom
+QEMU_FLASH_SIZE := 16777216
 
 ifeq "$(CONFIG_TPM2_TSS)" "y"
 SWTPM_TPMVER := --tpm2
@@ -93,6 +101,14 @@ endif
 
 
 run: $(TPMDIR)/.manufacture $(ROOT_DISK_IMG) $(MEMORY_SIZE_FILE) $(USB_FD_IMG)
+	@if [ ! -f "$(QEMU_FLASH_IMG)" ] || [ "$(QEMU_BOOT_ROM)" -nt "$(QEMU_FLASH_IMG)" ]; then \
+		echo "Copying $(notdir $(QEMU_BOOT_ROM)) to $(QEMU_FLASH_IMG)"; \
+		cp "$(QEMU_BOOT_ROM)" "$(QEMU_FLASH_IMG)"; \
+	fi
+	@if [ "$$(stat -c %s "$(QEMU_FLASH_IMG)")" != "$(QEMU_FLASH_SIZE)" ]; then \
+		echo "$(QEMU_FLASH_IMG) is not $(QEMU_FLASH_SIZE) bytes, the size of the emulated flash" >&2; \
+		exit 1; \
+	fi
 	swtpm socket \
 		$(SWTPM_TPMVER) \
 		--tpmstate dir="$(TPMDIR)" \
@@ -102,13 +118,13 @@ run: $(TPMDIR)/.manufacture $(ROOT_DISK_IMG) $(MEMORY_SIZE_FILE) $(USB_FD_IMG)
 	sleep 0.5
 
 	-qemu-system-x86_64 -drive file="$(ROOT_DISK_IMG)",if=virtio \
-		--machine q35,accel=kvm:tcg \
+		--machine q35,accel=kvm:tcg,max-fw-size=16M \
 		-rtc base=utc \
 		-smp 1 \
 		-vga std \
 		-m "$$(cat "$(MEMORY_SIZE_FILE)")" \
 		-serial stdio \
-		--bios "$(QEMU_BOOT_ROM)" \
+		-drive if=pflash,format=raw,file="$(QEMU_FLASH_IMG)" \
 		-object rng-random,filename=/dev/urandom,id=rng0 \
 		-device virtio-rng-pci,rng=rng0 \
 		-netdev user,id=u1 -device e1000,netdev=u1 \
