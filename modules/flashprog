@@ -30,6 +30,12 @@ ifeq "$(CONFIG_FLASHPROG_AST1100)" "y"
 flashprog_cfg += CONFIG_AST1100=yes
 endif
 
+#Only enable linux_mtd on x86 if requested per board configs (QEMU boards'
+#emulated flash, through the kernel's CFI/physmap driver)
+ifeq "$(CONFIG_FLASHPROG_LINUX_MTD)" "y"
+flashprog_cfg += CONFIG_LINUX_MTD=yes
+endif
+
 flashprog_target := \
 	$(MAKE_JOBS) \
 	CFLAGS="-Os -I$(INSTALL)/include/pci -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables" \

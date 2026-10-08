@@ -1,0 +1,46 @@
+linux_mtd: accept a single erase region
+
+Drivers for CFI NOR chips (e.g. cfi_cmdset_0001, used for the QEMU boards'
+flash through physmap) report the chip's erase regions in numeraseregions
+even when there is only one, i.e. all blocks have the same size.  Only more
+than one region means non-uniform erase blocks, which linux_mtd does not
+support, so accept 0 or 1.
+
+--- a/linux_mtd.c
++++ b/linux_mtd.c
+@@ -39,7 +39,7 @@
+ 	/* Size info is presented in bytes in sysfs. */
+ 	unsigned long int total_size;
+ 	unsigned long int numeraseregions;
+-	/* only valid if numeraseregions is 0 */
++	/* only valid if numeraseregions is 0 or 1 */
+ 	unsigned long int erasesize;
+ };
+ 
+@@ -160,7 +160,12 @@
+ 	/* Erase regions */
+ 	if (read_sysfs_int(sysfs_path, "numeraseregions", &data->numeraseregions))
+ 		return 1;
+-	if (data->numeraseregions != 0) {
++	/*
++	 * Drivers for CFI chips (e.g. cfi_cmdset_0001) report the chip's erase
++	 * regions even when there is a single one, i.e. uniform blocks of
++	 * erasesize.  Only several regions mean non-uniform blocks.
++	 */
++	if (data->numeraseregions > 1) {
+ 		msg_perr("Non-uniform eraseblock size is unsupported.\n");
+ 		return 1;
+ 	}
+@@ -277,10 +282,10 @@
+ 		return 1;
+ 	}
+ 
+-	if (data->numeraseregions != 0) {
++	if (data->numeraseregions > 1) {
+ 		/* TODO: Support non-uniform eraseblock size using
+ 		   use MEMGETREGIONCOUNT/MEMGETREGIONINFO ioctls */
+-		msg_perr("%s: numeraseregions must be 0\n", __func__);
++		msg_perr("%s: numeraseregions must be 0 or 1\n", __func__);
+ 		return 1;
+ 	}
+ 
