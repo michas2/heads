@@ -1569,63 +1569,53 @@ if ! gpg --update-trust >/dev/null 2>/tmp/error; then
 	whiptail_error_die "Error updating GPG ownertrust:\n\n$ERROR"
 fi
 
-# Do not attempt to flash the key to ROM if we are running in QEMU based on CONFIG_BOARD_NAME matching glob pattern containing qemu-*
-# We check for qemu-* instead of ^qemu- because CONFIG_BOARD_NAME could be renamed to UNTESTED-qemu-* in a probable future
-if [[ "$CONFIG_BOARD_NAME" == qemu-* ]]; then
-	WARN "Skipping flash of GPG key to ROM because we are running in QEMU without internal flashing support."
-	WARN "Please review boards/qemu*/qemu*.md documentation to extract public key from raw disk and inject at build time"
-	WARN "Also review boards/qemu*/qemu*.config to tweak CONFIG_* options you might need to turn on/off manually at build time"
+## flash generated key to ROM
+# read current firmware; show all output and capture stderr for errors
+if echo "$CONFIG_FLASH_OPTIONS" | grep -q -- '--progress'; then
+	STATUS "Reading current firmware (progress shown below)..."
 else
-	#We are not running in QEMU, so flash the key to ROM
-
-	## flash generated key to ROM
-	# read current firmware; show all output and capture stderr for errors
-	if echo "$CONFIG_FLASH_OPTIONS" | grep -q -- '--progress'; then
-		STATUS "Reading current firmware (progress shown below)..."
-	else
-		STATUS "Reading current firmware... (this may take up to two minutes)"
-	fi
-	if ! /bin/flash.sh -r /tmp/oem-setup.rom 2> >(tee /tmp/error >&2); then
-		ERROR=$(tail -n 1 /tmp/error | fold -s)
-		whiptail_error_die "Error reading current firmware:\n\n$ERROR"
-	fi
-	STATUS_OK "Current firmware read successfully"
-	if [ ! -s /tmp/oem-setup.rom ]; then
-		ERROR=$(tail -n 1 /tmp/error | fold -s)
-		whiptail_error_die "Error reading current firmware:\n\n$ERROR"
-	fi
-
-	# clear any existing heads/gpg files from current firmware
-	for i in $(cbfs.sh -o /tmp/oem-setup.rom -l | grep -e "heads/"); do
-		cbfs.sh -o /tmp/oem-setup.rom -d "$i"
-	done
-	# add heads/gpg files to current firmware
-
-	if [ -e /.gnupg/pubring.kbx ]; then
-		cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/pubring.kbx" -f /.gnupg/pubring.kbx
-		if [ -e /.gnupg/pubring.gpg ]; then
-			rm /.gnupg/pubring.gpg
-		fi
-	elif [ -e /.gnupg/pubring.gpg ]; then
-		cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/pubring.gpg" -f /.gnupg/pubring.gpg
-	fi
-	if [ -e /.gnupg/trustdb.gpg ]; then
-		cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/trustdb.gpg" -f /.gnupg/trustdb.gpg
-	fi
-
-	# persist user config changes (boot device)
-	if [ -e /etc/config.user ]; then
-		cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/etc/config.user" -f /etc/config.user
-	fi
-
-	# flash updated firmware image
-	STATUS "Adding generated key to firmware and re-flashing"
-	if ! /bin/flash.sh /tmp/oem-setup.rom 2>/tmp/error; then
-		ERROR=$(tail -n 1 /tmp/error | fold -s)
-		whiptail_error_die "Error flashing updated firmware image:\n\n$ERROR"
-	fi
-	STATUS_OK "Firmware updated and flashed successfully"
+	STATUS "Reading current firmware... (this may take up to two minutes)"
 fi
+if ! /bin/flash.sh -r /tmp/oem-setup.rom 2> >(tee /tmp/error >&2); then
+	ERROR=$(tail -n 1 /tmp/error | fold -s)
+	whiptail_error_die "Error reading current firmware:\n\n$ERROR"
+fi
+STATUS_OK "Current firmware read successfully"
+if [ ! -s /tmp/oem-setup.rom ]; then
+	ERROR=$(tail -n 1 /tmp/error | fold -s)
+	whiptail_error_die "Error reading current firmware:\n\n$ERROR"
+fi
+
+# clear any existing heads/gpg files from current firmware
+for i in $(cbfs.sh -o /tmp/oem-setup.rom -l | grep -e "heads/"); do
+	cbfs.sh -o /tmp/oem-setup.rom -d "$i"
+done
+# add heads/gpg files to current firmware
+
+if [ -e /.gnupg/pubring.kbx ]; then
+	cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/pubring.kbx" -f /.gnupg/pubring.kbx
+	if [ -e /.gnupg/pubring.gpg ]; then
+		rm /.gnupg/pubring.gpg
+	fi
+elif [ -e /.gnupg/pubring.gpg ]; then
+	cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/pubring.gpg" -f /.gnupg/pubring.gpg
+fi
+if [ -e /.gnupg/trustdb.gpg ]; then
+	cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/.gnupg/trustdb.gpg" -f /.gnupg/trustdb.gpg
+fi
+
+# persist user config changes (boot device)
+if [ -e /etc/config.user ]; then
+	cbfs.sh -o /tmp/oem-setup.rom -a "heads/initrd/etc/config.user" -f /etc/config.user
+fi
+
+# flash updated firmware image
+STATUS "Adding generated key to firmware and re-flashing"
+if ! /bin/flash.sh /tmp/oem-setup.rom 2>/tmp/error; then
+	ERROR=$(tail -n 1 /tmp/error | fold -s)
+	whiptail_error_die "Error flashing updated firmware image:\n\n$ERROR"
+fi
+STATUS_OK "Firmware updated and flashed successfully"
 
 ## sign files in /boot and generate checksums
 if [[ "$SKIP_BOOT" == "n" ]]; then

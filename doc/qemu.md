@@ -6,12 +6,18 @@ The `qemu-coreboot-fbwhiptail-tpm1-hotp` configuration (and their variants) perm
  real machine).  With KVM acceleration, speed is comparable to a real machine.  If KVM is unavailable,
  lightweight desktops are still usable.
 
-Heads is currently unable to reflash firmware within qemu, which means that OEM reset and re-ownership
- cannot be fully performed within the VM.  Instead, a GPG key can be injected in the Heads image from the
- host during the build.
+The VM boots from an emulated flash chip that Heads can write like a real one (QEMU pflash, reached
+ through the kernel's physmap/CFI driver and `flashprog -p linux_mtd`), so OEM reset and re-ownership,
+ saved settings and firmware updates work within the VM.  A GPG key can also be injected in the Heads
+ image from the host during the build.
 
-The TPM state, virtual disks, and token state for this configuration are
+The flash contents, TPM state, virtual disks, and token state for this configuration are
 persisted under `build/x86/qemu-coreboot-fbwhiptail-tpm1-hotp/` by default.
+
+The flash contents are kept in `qemu-flash.rom`, a copy of the built ROM.  It is copied again when
+ the ROM is newer, i.e. after a rebuild or `inject_gpg`, which drops what Heads flashed since.  Delete
+ it to start from the built ROM again.  The QEMU boards' ROMs are 16 MiB, the size of the emulated
+ flash.
 
 Bootstrapping a working system
 ===
@@ -74,10 +80,12 @@ store (see the hardlink workflow below).
      * `LibremKey` - a Librem Key by VID/PID
      * `hostbus=#,hostport=#` - indicate a host bus and port (see qemu usb-host)
      * `vendorid=#,productid=#` - indicate a device by VID/PID (decimal, see qemu usb-host)
-   * You _do_ need to export the GPG key to a USB disk, otherwise defaults are fine.
-   * Head will show an error saying it can't flash the firmware, continue
-   * Then Heads will indicate that there is no TOTP code yet, at this point shut down (Continue to main menu -> Power off)
-5. Get the public key that was saved to the virtual USB flash drive
+   * Export the GPG key to a USB disk if you want to inject it into later builds (step 5), otherwise
+     defaults are fine.
+   * Heads flashes the GPG key and settings into the emulated flash, then powers off (QEMU boards
+     power off instead of rebooting).  Run again to continue with the key in place, and go to step 7.
+5. Optionally, to keep the key across rebuilds (which replace the flash contents), get the public key
+   that was saved to the virtual USB flash drive
     * `sudo mkdir /media/fd_heads_gpg`
     * Attach the raw image and mount the public partition:
 
@@ -93,7 +101,7 @@ store (see the hardlink workflow below).
 
     * `sudo umount /media/fd_heads_gpg`
     * `sudo losetup -d /dev/loopN`  # detach (replace N with the actual number)
-6. Inject the GPG key into the Heads image and run again
+6. Inject the GPG key into the Heads image and run again (after a rebuild)
     * `./docker_repro.sh make BOARD=qemu-coreboot-fbwhiptail-tpm1-hotp PUBKEY_ASC=./qemu_img/public-key.asc inject_gpg`
     * `./docker_repro.sh make BOARD=qemu-coreboot-fbwhiptail-tpm1-hotp USB_TOKEN=LibremKey PUBKEY_ASC=./qemu_img/public-key.asc run`
 
