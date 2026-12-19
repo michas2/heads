@@ -36,13 +36,36 @@ jobs:
           git describe --tags --dirty
           DOCKER_IMAGE=$(grep -oP '^\s*-\s*image:\s*\K[^\s]+' .circleci/config.yml | head -n 1)
           echo "Using image: $DOCKER_IMAGE"
-          # The checkout must be mounted at /home/coreboot/coreboot to match
-          # the official release hash (see Dasharo building manual).
-          docker run --rm \
-            -v "$(pwd)":/home/coreboot/coreboot \
-            -w /home/coreboot/coreboot \
-            "$DOCKER_IMAGE" \
-            -- make V=1 BOARD="$BOARD"
+
+          build() {
+            # The checkout must be mounted at /home/coreboot/coreboot to match
+            # the official release hash (see Dasharo building manual).
+            docker run --rm \
+              -v "$(pwd)":/home/coreboot/coreboot \
+              -w /home/coreboot/coreboot \
+              "$DOCKER_IMAGE" \
+              -- make V=1 BOARD="$BOARD"
+          }
+
+          # Pass 1. musl-cross-make fetches config.sub from git.savannah.gnu.org,
+          # which is often down (502). If pass 1 fails, seed config.sub from the
+          # GitHub mirror (verified against the SHA1 musl-cross-make expects)
+          # and resume the build.
+          if ! build; then
+            mcm=$(ls -d build/x86/musl-cross-make-*/ | head -n 1)
+            want=$(cut -d' ' -f1 "$mcm"/hashes/config.sub.*.sha1)
+            rev=3d5db9ebe8607382d17d60faf8853c944fc5f353
+            curl -fsSL --retry 3 -o /tmp/config.sub \
+              "https://raw.githubusercontent.com/gnu-mirror-unofficial/config/$rev/config.sub"
+            got=$(sha1sum /tmp/config.sub | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then
+              echo "config.sub SHA1 mismatch: got $got, want $want" >&2
+              exit 1
+            fi
+            sudo install -m 644 /tmp/config.sub "$mcm/sources/config.sub"
+            echo "Seeded config.sub (sha1 $got); resuming build"
+            build
+          fi
 
       - name: Show hashes
         if: always()
