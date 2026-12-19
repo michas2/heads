@@ -47,25 +47,47 @@ jobs:
               -- make V=1 BOARD="$BOARD"
           }
 
-          # Pass 1. musl-cross-make fetches config.sub from git.savannah.gnu.org,
-          # which is often down (502). If pass 1 fails, seed config.sub from the
-          # GitHub mirror (verified against the SHA1 musl-cross-make expects)
-          # and resume the build.
-          if ! build; then
+          # musl-cross-make downloads config.sub from git.savannah.gnu.org and
+          # musl from musl.libc.org. Both hosts are often down or stalling.
+          # If a pass fails, seed any missing file from a mirror, accepting it
+          # only if its SHA1 equals the one musl-cross-make pins in hashes/,
+          # then resume the build (up to 3 passes).
+          seed() { # <file in sources/> <hash file glob> <url>...
+            local name=$1 hashglob=$2 dest want got url tmp
+            shift 2
+            dest="$mcm/sources/$name"
+            [ -s "$dest" ] && return 0
+            want=$(cut -d' ' -f1 $mcm/hashes/$hashglob | head -n 1)
+            tmp=$(mktemp)
+            for url in "$@"; do
+              if curl -fsSL --retry 3 --max-time 300 -o "$tmp" "$url"; then
+                got=$(sha1sum "$tmp" | cut -d' ' -f1)
+                if [ "$got" = "$want" ]; then
+                  sudo install -m 644 "$tmp" "$dest"
+                  echo "Seeded $name from $url (sha1 $got)"
+                  return 0
+                fi
+                echo "$url: sha1 $got != $want, skipping" >&2
+              fi
+            done
+            echo "Could not seed $name" >&2
+            return 1
+          }
+
+          ok=0
+          for pass in 1 2 3; do
+            echo "=== build pass $pass ==="
+            if build; then ok=1; break; fi
             mcm=$(ls -d build/x86/musl-cross-make-*/ | head -n 1)
-            want=$(cut -d' ' -f1 "$mcm"/hashes/config.sub.*.sha1)
-            rev=3d5db9ebe8607382d17d60faf8853c944fc5f353
-            curl -fsSL --retry 3 -o /tmp/config.sub \
-              "https://raw.githubusercontent.com/gnu-mirror-unofficial/config/$rev/config.sub"
-            got=$(sha1sum /tmp/config.sub | cut -d' ' -f1)
-            if [ "$got" != "$want" ]; then
-              echo "config.sub SHA1 mismatch: got $got, want $want" >&2
-              exit 1
-            fi
-            sudo install -m 644 /tmp/config.sub "$mcm/sources/config.sub"
-            echo "Seeded config.sub (sha1 $got); resuming build"
-            build
-          fi
+            [ -d "$mcm/sources" ] || continue
+            seed config.sub 'config.sub.*.sha1' \
+              https://raw.githubusercontent.com/gnu-mirror-unofficial/config/3d5db9ebe8607382d17d60faf8853c944fc5f353/config.sub || true
+            seed musl-1.2.5.tar.gz 'musl-1.2.5.tar.gz.sha1' \
+              https://musl.libc.org/releases/musl-1.2.5.tar.gz \
+              https://sources.buildroot.net/musl/musl-1.2.5.tar.gz \
+              https://distfiles.macports.org/musl/musl-1.2.5.tar.gz || true
+          done
+          [ "$ok" = 1 ]
 
       - name: Show hashes
         if: always()
