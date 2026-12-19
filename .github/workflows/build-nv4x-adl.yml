@@ -74,18 +74,41 @@ jobs:
             return 1
           }
 
-          ok=0
-          for pass in 1 2 3; do
-            echo "=== build pass $pass ==="
-            if build; then ok=1; break; fi
-            mcm=$(ls -d build/x86/musl-cross-make-*/ | head -n 1)
-            [ -d "$mcm/sources" ] || continue
+          # GNU mirrors tried in order; the SHA1 check makes the choice safe.
+          gnu() { # <path under /gnu>
+            for m in https://ftp.gnu.org/gnu https://mirrors.ocf.berkeley.edu/gnu \
+                     https://mirror.dogado.de/gnu https://mirrors.dotsrc.org/gnu \
+                     https://mirrors.kernel.org/gnu; do
+              echo "$m/$1"
+            done
+          }
+
+          seed_all() {
             seed config.sub 'config.sub.*.sha1' \
               https://raw.githubusercontent.com/gnu-mirror-unofficial/config/3d5db9ebe8607382d17d60faf8853c944fc5f353/config.sub || true
-            seed musl-1.2.5.tar.gz 'musl-1.2.5.tar.gz.sha1' \
+            seed musl-1.2.5.tar.gz musl-1.2.5.tar.gz.sha1 \
               https://musl.libc.org/releases/musl-1.2.5.tar.gz \
               https://sources.buildroot.net/musl/musl-1.2.5.tar.gz \
               https://distfiles.macports.org/musl/musl-1.2.5.tar.gz || true
+            seed gcc-9.4.0.tar.xz gcc-9.4.0.tar.xz.sha1 $(gnu gcc/gcc-9.4.0/gcc-9.4.0.tar.xz) || true
+            seed binutils-2.33.1.tar.xz binutils-2.33.1.tar.xz.sha1 $(gnu binutils/binutils-2.33.1.tar.xz) || true
+            seed gmp-6.1.2.tar.bz2 gmp-6.1.2.tar.bz2.sha1 $(gnu gmp/gmp-6.1.2.tar.bz2) || true
+            seed mpc-1.1.0.tar.gz mpc-1.1.0.tar.gz.sha1 $(gnu mpc/mpc-1.1.0.tar.gz) || true
+            seed mpfr-4.0.2.tar.bz2 mpfr-4.0.2.tar.bz2.sha1 $(gnu mpfr/mpfr-4.0.2.tar.bz2) || true
+            seed linux-headers-4.19.88-2.tar.xz linux-headers-4.19.88-2.tar.xz.sha1 \
+              http://ftp.barfooze.de/pub/sabotage/tarballs/linux-headers-4.19.88-2.tar.xz \
+              https://sources.buildroot.net/linux-headers/linux-headers-4.19.88-2.tar.xz || true
+          }
+
+          ok=0
+          for pass in 1 2 3 4 5; do
+            echo "=== build pass $pass ==="
+            if build; then ok=1; break; fi
+            mcm=$(ls -d build/x86/musl-cross-make-*/ 2>/dev/null | head -n 1)
+            if [ -n "$mcm" ] && [ -d "$mcm/sources" ]; then
+              seed_all
+            fi
+            sleep 30
           done
           [ "$ok" = 1 ]
 
