@@ -1,0 +1,71 @@
+name: build novacustom-nv4x_adl
+
+# Lives on the ci-build branch. Builds the release tag below, not the branch
+# itself, so the result matches the official Dasharo release build.
+on:
+  push:
+    branches: [ci-build]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or commit to build
+        default: novacustom_nv4x_adl_heads_v0.9.3
+
+env:
+  BOARD: novacustom-nv4x_adl
+  BUILD_REF: ${{ inputs.ref || 'novacustom_nv4x_adl_heads_v0.9.3' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REF }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Build in the release docker image
+        run: |
+          git describe --tags --dirty
+          DOCKER_IMAGE=$(grep -oP '^\s*-\s*image:\s*\K[^\s]+' .circleci/config.yml | head -n 1)
+          echo "Using image: $DOCKER_IMAGE"
+          # The checkout must be mounted at /home/coreboot/coreboot to match
+          # the official release hash (see Dasharo building manual).
+          docker run --rm \
+            -v "$(pwd)":/home/coreboot/coreboot \
+            -w /home/coreboot/coreboot \
+            "$DOCKER_IMAGE" \
+            -- make V=1 BOARD="$BOARD"
+
+      - name: Show hashes
+        if: always()
+        run: |
+          cat build/x86/$BOARD/hashes.txt || true
+          ls -l build/x86/$BOARD/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.BOARD }}
+          path: |
+            build/x86/${{ env.BOARD }}/*.rom
+            build/x86/${{ env.BOARD }}/hashes.txt
+            build/x86/${{ env.BOARD }}/sizes.txt
+          if-no-files-found: warn
+
+      - name: Archive logs
+        if: failure()
+        run: sudo tar zcf logs.tar.gz $(find build -name '*.log')
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-logs
+          path: logs.tar.gz
